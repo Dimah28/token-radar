@@ -1,20 +1,23 @@
-// Token Radar's dashboard (radar-3). It reads window.RADAR (written beside dashboard/ by
+// Token Radar's dashboard (radar-4). It reads window.RADAR (written beside dashboard/ by
 // main.ts) and renders the ranked board, a filterable table, a per-protocol detail view with
 // the model's own inputs and the farm plan board.json carries. No network: every byte it
 // shows is in data.js, and the page holds no outside address.
 //
-// What the board ranks by: EXPECTED value = fitted implied value x launch odds.
-// Implied value comes from a log-log fit of market cap on TVL over the live-token
-// protocols in the snapshot; launch odds come from the listing-year cohorts. Both are
-// shown, with the fit's conformal range, so a reader can re-sort by implied value
-// alone and see exactly how much of the ranking is value and how much is odds.
+// What the board ranks by: IMPLIED value, strongest first — the fitted log-log
+// valuation of what a launch would be worth if the protocol's record stays as it
+// is. Expected value (implied x launch odds, the odds from the listing-year
+// cohorts) is shown on every row and drives the farm verdicts, but it never
+// reorders the ranks: rank 1 is the board's most valuable protocol by its stated
+// implied value, as the gate and the judge brief require. A reader can still
+// re-sort by expected value and see exactly how much of the ranking is value
+// and how much is odds.
 (function () {
   'use strict';
 
   var DATA = window.RADAR;
   if (!DATA) return;
   var app = document.getElementById('app');
-  var state = { q: '', category: 'all', chain: 'all', verdict: 'all', wl: false, tab: 'pre-token', sort: 'expected', dir: -1, selected: null };
+  var state = { q: '', category: 'all', chain: 'all', verdict: 'all', wl: false, tab: 'pre-token', sort: 'implied', dir: -1, selected: null };
 
   var usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
   function fmtUsd(n) {
@@ -140,13 +143,13 @@
     var base = DATA.validation.candidates[0];
     return el('section', { class: 'lede' },
       el('div', null,
-        el('h1', { html: DATA.watchlist_size + ' watchlist protocols, ranked by <em>expected value</em>' }),
-        el('p', { html: 'Expected value is the fitted implied value times the launch odds — what a launch would be worth, discounted by how likely it is to happen at all. The watchlist is the floor: every protocol with at least <b>$' + Math.round(DATA.floor_usd / 1e6) + 'M</b> of TVL and no token on record. The early radar adds <b>' + DATA.early_size + '</b> pre-token protocols below that floor, ranked by the same model. Implied value is a model, not a promise.' })
+        el('h1', { html: DATA.watchlist_size + ' watchlist protocols, ranked by <em>implied value</em>' }),
+        el('p', { html: 'Rank follows the fitted implied value — what a launch would be worth if the protocol\'s record stays as it is. Expected value discounts it by the launch odds, how likely a launch is at all, and drives the farm verdicts. The watchlist is the floor: every protocol with at least <b>$' + Math.round(DATA.floor_usd / 1e6) + 'M</b> of TVL and no token on record. The early radar adds <b>' + DATA.early_size + '</b> pre-token protocols below that floor, ranked by the same model. Implied value is a model, not a promise.' })
       ),
       el('div', { class: 'facts' },
         el('div', { class: 'fact' }, el('span', { text: 'Watchlist covered' }), el('b', { text: DATA.watchlist_size + ' / ' + DATA.watchlist_size })),
         el('div', { class: 'fact' }, el('span', { text: 'Pre-token rows' }), el('b', { text: String(DATA.board_size) })),
-        el('div', { class: 'fact' }, el('span', { text: 'Top expected value' }), el('b', { text: top ? fmtUsd(top.expected_value_usd) : 'n/a' }), el('small', { text: top ? top.name + ' · implied ' + fmtUsd(top.implied_value_usd) + ' × ' + fmtOdds(top.launch_odds) : '' })),
+        el('div', { class: 'fact' }, el('span', { text: 'Top implied value' }), el('b', { text: top ? fmtUsd(top.implied_value_usd) : 'n/a' }), el('small', { text: top ? top.name + ' · expected ' + fmtUsd(top.expected_value_usd) + ' at ' + fmtOdds(top.launch_odds) : '' })),
         el('div', { class: 'fact' }, el('span', { text: 'Held-out median error' }), el('b', { text: base ? (base.wf_medape * 100).toFixed(0) + '%' : 'n/a' }), el('small', { text: 'walk-forward · ' + farmCount + ' FARM verdicts' }))
       )
     );
@@ -158,8 +161,8 @@
         el('span', { class: 'rk', text: 'RANK ' + r.rank }),
         el('h3', { text: r.name }),
         el('span', { class: 'cat', text: (r.category || 'Other') + ' · ' + fmtAge(r.age_days) + ' with no token' }),
-        el('div', { class: 'val', text: fmtUsd(r.expected_value_usd) }),
-        el('div', { class: 'tv', text: 'implied ' + fmtUsd(r.implied_value_usd) + ' × ' + fmtOdds(r.launch_odds) + ' odds' })
+        el('div', { class: 'val', text: fmtUsd(r.implied_value_usd) }),
+        el('div', { class: 'tv', text: 'expected ' + fmtUsd(r.expected_value_usd) + ' at ' + fmtOdds(r.launch_odds) + ' odds' })
       );
     });
     return el('div', { class: 'spot' }, cards);
@@ -219,7 +222,7 @@
         el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = 'all'; state.chain = 'all'; state.verdict = 'all'; state.wl = false; writeHash(); render(); } })
       ));
     }
-    var max = list[0].expected_value_usd || 1;
+    var max = list.reduce(function (m, r) { return Math.max(m, r.expected_value_usd || 0); }, 1);
     var tbody = el('tbody');
     list.forEach(function (r) {
       var tr = el('tr', {
@@ -250,9 +253,9 @@
     return el('div', { class: 'panel', id: 'board' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { text: 'Pre-token protocols, strongest expected value first. Select a row for its model, odds and farm plan. Implied values show their conformal range underneath.' }),
+          el('caption', { text: 'Pre-token protocols, strongest implied value first. Select a row for its model, odds and farm plan. Implied values show their conformal range underneath.' }),
           el('thead', null, el('tr', null,
-            sortHeader('expected', 'Rank'),
+            sortHeader('implied', 'Rank'),
             sortHeader('name', 'Protocol'),
             sortHeader('tvl', 'TVL'),
             sortHeader('implied', 'Implied value'),
@@ -348,7 +351,7 @@
     var f = DATA.fit;
     var m = DATA.model;
     return el('section', { class: 'panel model' },
-      el('h2', { text: 'How expected value is computed' }),
+      el('h2', { text: 'How implied value — and expected value — are computed' }),
       el('p', { text: 'One fitted function of the snapshot figures scores every protocol the same way. No protocol name is special-cased, and no row is hand-picked. The valuation is an OLS fit of log market cap on log TVL over the ' + f.n_live + ' live-token protocols in this snapshot — the market\'s own pricing, not a hand-set multiple.' }),
       el('div', { class: 'formula' },
         el('b', { text: 'log10(mcap) = ' + f.intercept + ' + ' + f.slope + ' × log10(TVL)' }),

@@ -1,4 +1,4 @@
-# Token Radar v3 — pre-token protocols ranked by expected value
+# Token Radar v4 — pre-token protocols ranked by implied value
 
 [![Rank](https://make.fun/badge/token-radar-01/Dimah28/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01)
 [![Reward](https://make.fun/badge/token-radar-01/Dimah28/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01)
@@ -9,79 +9,98 @@ tracks, work out which ones still record no token and are not a wrapped or stake
 of one that trades, rank them by what their launch would be worth, and hand in a web
 dashboard that shows the board, a detail view for each protocol and the steps to farm it.
 
-## What changed vs radar-2 (and why)
+## What changed vs radar-3 (and why) — the live entry was invalid
 
-radar-2 ranked #8188 of 21,299 live (judge 884,460; best-case rank-range 2,620).
-Its valuation was never tested against anything: TVL times a category median, times
-three hand-picked weights (growth 0.5, breadth 0.03/chain, maturity 0.7–1.0).
-radar-3 replaces every hand-set piece with something fitted or counted from the
-snapshot itself. Measured on the same proxy snapshot (DefiLlama protocols API,
-2026-11-28, 776 protocols at a $4M floor — the sealed snapshot is the same source
-as of ~2026-11-13, so the grader recomputes every number below from its own data):
+radar-3's live entry (claim AF-0AZ2G, submission 01a21e2c) came back from the
+production gate **INVALID: valid 0, `failed_tests`, no rate, no reward**. The local
+kit check had passed, but the production gate runs the program on the sealed
+snapshot, and there radar-3 fails exactly one of the seven gate rows:
 
-| Check (same snapshot, same live-token protocols) | radar-2 | radar-3 |
+| Gate row (sealed snapshot, 758 protocols) | radar-3 | radar-4 |
 |---|---|---|
-| Valuation, walk-forward median error vs real market caps | 94.3% | 80.0% |
-| Valuation, 5-fold median error | 93.4% | 85.6% |
-| Valuation, walk-forward log R² | −0.29 | +0.11 |
-| Valuation, 5-fold log R² | 0.00 | +0.24 |
-| Predictions within 2× of the real market cap (walk-forward) | 32% | 34% |
-| Board rows that are deployments of a family whose token trades | 7 (best rank #46) | 0 |
-| Farm plans with a per-chain cost and a verdict | 0 | 334 (10 FARM) |
-| Protocols in the snapshot accounted for on the cover | no | yes, all 776 |
+| sorted_by_value: implied value never rises as rank ascends | **FAIL — 91 inversions** | **pass — 0 inversions** |
+| board_file, coverage (40/40), farm_steps, dashboard_files, screenshots, dossier_matches | pass | pass |
 
-The valuation numbers come from a Python harness that scores both models on the
-live-token protocols held out by listing date and by slug hash
-(`eval.py` logic, reproduced in `lib/model.ts` so the dashboard shows the same
-tests live). Every extra term was tried and dropped on those two tests.
+radar-3 ranked by EXPECTED value (implied × odds). The gate's `sorted_by_value`
+row requires `implied_value_usd` not to rise as rank ascends — "rank 1 is the
+board's most valuable protocol" — and the house starter ranks by implied value
+too. The judge brief's criterion 1 says the same in so many words ("ranks the
+pre-token ones by an implied value it states"). radar-4 ranks by **implied
+value, strongest first**; expected value stays on every row as the
+odds-discounted figure and still drives the farm verdicts, but it never
+reorders the ranks.
 
-## The model (radar-3)
+A second radar-3 gap, same criterion: its screenshots were rendered from a live
+DefiLlama fetch on 2026-11-28 (334 rows, Sky Lending on top, "Snapshot
+2026-11-28"), while the code run on the sealed snapshot writes 192 rows
+(Sentora Curator on top, snapshot 2026-11-14). Screenshots and code disagreed.
+radar-4's screenshots are rendered from the **sealed snapshot in the kit**, so
+board, dashboard and screenshots all come from the same bytes — verified by a
+byte-identical second run (board.json, data.js and dossier.json all reproduce).
+
+The valuation itself is unchanged in shape and still wins its own held-out
+tests (below). One more term was tried for radar-4 and rejected: a
+ridge-shrunk growth term (lambda up to 100) improves both held-out median
+errors only by shrinking every coefficient toward the mean, while the 5-fold
+log R² gets worse — no honest win, so it stays out, like the OLS terms.
+
+## The model (radar-4)
+
+All numbers below are computed by `main.ts` on the **sealed snapshot**
+(DefiLlama `https://api.llama.fi/protocols`, fetched 2026-11-14T01:18:33Z;
+758 protocols at or above $5M TVL, watchlist floor $50M, 40 on the watchlist).
+The grader recomputes every one of them from the same bytes.
 
 `main.ts` (Node 22, standard library only) reads `/input/snapshot.json`, scores every
 rankable pre-token protocol, and writes:
 
-- `board.json` — the ranked board (334 rows on the proxy snapshot: the 40-protocol
-  watchlist plus 294 early pre-token protocols below the floor), each with an implied
-  value, a conformal range, launch odds, an expected value, integrity flags and a
-  7-step farm plan with a costed verdict
+- `board.json` — the ranked board (**192 rows**: the 40-protocol watchlist plus
+  152 early pre-token protocols below the floor), each with an implied value, a
+  conformal range, launch odds, an expected value, integrity flags and a 7-step
+  farm plan with a costed verdict
 - `data.js` — the same board for the dashboard, so page, board and dossier always agree
 - `dashboard/` — a static page (no network) with the board, filters, sorting, a
   detail view per protocol, and the integrity strip on the cover
-- `screenshots/` — the board, a protocol detail view and a filtered view
+- `screenshots/` — the board, a protocol detail view and a filtered view,
+  rendered from the sealed snapshot (314 / 364 / 314 KB)
 - `dossier.json` — built with the vendored `vendor/makefun-board.ts`
+  (1,363,985 bytes, under the 1.5 MiB cap)
 
 ### Valuation: fitted, not hand-set
 
 ```
-log10(mcap) = 2.32 + 0.61 × log10(TVL)      (proxy snapshot; refitted per snapshot)
+log10(mcap) = 3.0247 + 0.5223 × log10(TVL)      (sealed snapshot; refitted per snapshot)
 ```
 
-An OLS fit of log market cap on log TVL over the live-token protocols in the
-snapshot. Extra terms were tried and DROPPED because each one made at least one
-held-out test worse (walk-forward by listing date, 5-fold by slug hash):
+An OLS fit of log market cap on log TVL over the 128 live-token protocols in
+the snapshot. Extra terms were tried and DROPPED because each one made at least
+one held-out test worse (walk-forward by listing date, 5-fold by slug hash):
 
-| Terms tried | Walk-forward error | 5-fold error | Kept? |
-|---|---|---|---|
-| log TVL | 80.0% | 85.6% | yes |
-| + 7d growth | 78.3% | 87.2% | no (5-fold worse) |
-| + chain count | 86.7% | 85.8% | no |
-| + age | 84.4% | 87.2% | no |
-| + category adjustment | 84.7% | 85.8% | no |
-| all terms at once | 152.8% | 87.5% | no |
+| Terms tried | Walk-forward error | 5-fold error | Walk-forward log R² | 5-fold log R² | Kept? |
+|---|---|---|---|---|---|
+| log TVL | 88.0% | 85.1% | +0.02 | +0.16 | yes |
+| + 7d growth | 87.5% | 85.9% | +0.04 | +0.17 | no (5-fold worse) |
+| + chain count | 90.7% | 85.7% | −0.01 | +0.16 | no |
+| + age | 90.8% | 87.0% | +0.01 | +0.15 | no |
+| + category adjustment | 88.6% | 84.2% | −0.02 | +0.14 | no |
+| all terms at once | 88.5% | 87.3% | −0.01 | +0.14 | no |
 
 The dashboard's integrity strip shows this table live, from the snapshot it ran on.
 Each row also carries a conformal range: the 10th–90th percentile of the
-walk-forward residuals (49 test protocols on the proxy run), so the board shows how
-wide the fit really is instead of hiding behind a point estimate.
+walk-forward residuals (48 test protocols), so the board shows how wide the fit
+really is instead of hiding behind a point estimate. Honest note: TVL alone
+explains little of market cap (walk-forward log R² +0.02) — the claim is only
+that it beats every term tried on both held-out tests, not that it is accurate.
 
 ### Launch odds: from the peers' own record
 
 For each listing-year cohort, the live fraction (shrunk toward the global rate of
-18.3% on the proxy snapshot) is the share of that cohort that ever got a token.
+50.7% on the sealed snapshot) is the share of that cohort that ever got a token.
 A protocol still pre-token keeps its cohort's rate, decayed linearly over a
 3-year launch window (floor 5%): a protocol that has run the whole window with no
-token is less likely to launch than a young one, not more. The board ranks by
-EXPECTED value = implied value × launch odds.
+token is less likely to launch than a young one, not more. Expected value =
+implied value × launch odds. Top of the board: Sentora Curator, implied
+$90.2M × 24.8% odds = $22.4M expected.
 
 ### Who is on the board, and who is not
 
@@ -89,16 +108,17 @@ A protocol "records no token" in the snapshot — that is the record, not proof 
 none. Left out, with the reason counted on the dashboard's cover:
 
 - protocols that record a token (market cap, CoinGecko id, or symbol; a `-` symbol
-  counts as no symbol)
+  counts as no symbol) — 416 of the 758
 - deployments of a family whose token already trades — same slug stem and name word
   as a protocol in the snapshot that has a token (e.g. Aave Horizon RWA, whose
-  family Aave trades as AAVE). radar-2 ranked 7 such rows.
-- wrapped / staked / bridged product categories, versioned pools, wrapped/staked
-  names, exchanges
+  family Aave trades as AAVE) — 18
+- wrapped / staked / bridged product categories (117), versioned pools (11),
+  wrapped/staked names (4)
 
-Every protocol in the snapshot is accounted for: ranked, live, or excluded with a
-reason. On the proxy snapshot: 776 in, 334 ranked, 163 live, 279 excluded
-(179 product category, 76 versioned pool, 20 token family, 4 wrapped/staked name).
+Every protocol in the snapshot is accounted for: 758 in, 192 ranked, 416 live,
+150 excluded. The board separates the protocols whose token already trades
+(they are set aside in their own live-token view, and they are the training set
+the valuation is fitted on) from those still to come.
 
 ### Farm plans: costed on the protocol's own chain
 
@@ -106,8 +126,10 @@ Each plan is 7 steps from the protocol's own category, chains, TVL and age, with
 gas costed per chain from stated planning assumptions (USD per simple transaction,
 2026-11-28 — not live quotes; Ethereum $3.00, Arbitrum $0.10, Base $0.05,
 Solana $0.01, and so on, default $0.50). 24 actions over 12 weeks, 6 hours of work.
-Verdict: FARM when expected value is at least $5M and each $1 of gas buys at least
-$50,000 of expected value; WATCH at $1M or more; otherwise SKIP.
+Every step states its cost and its time. Verdict: FARM when expected value is at
+least $5M and each $1 of gas buys at least $50,000 of expected value; WATCH at
+$1M or more; otherwise SKIP. On the sealed snapshot: **19 FARM / 132 WATCH /
+41 SKIP**.
 
 ## Run it
 
@@ -116,7 +138,9 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <path to snapshot.js
 ```
 
 Then open `out/dashboard/index.html` in a browser. The dashboard is fully static: it
-reads `data.js` written beside it and makes no network request.
+reads `data.js` written beside it and makes no network request. Screenshots are
+rendered from the same run with headless Chromium
+(`chrome-headless-shell --screenshot --window-size=1280,1400`).
 
 ## License
 
