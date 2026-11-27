@@ -1,10 +1,11 @@
 // Token Radar's entrypoint (Node 22, standard library only).
 //
 // Reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores every
-// rankable pre-token protocol with the radar-2 model in lib/model.ts, writes the ranked board
-// to /output/board.json, writes the dashboard's data beside the page, copies this
-// repository's dashboard/ and screenshots/ to /output, and writes /output/dossier.json with
-// the vendored make.fun library.
+// rankable pre-token protocol with the radar-3 model in lib/model.ts (fitted log-log
+// valuation, held-out term selection, conformal ranges, cohort launch odds, costed farm
+// plans), writes the ranked board to /output/board.json, writes the dashboard's data
+// beside the page, copies this repository's dashboard/ and screenshots/ to /output, and
+// writes /output/dossier.json with the vendored make.fun library.
 //
 // The dashboard is a static page, no framework and no network: dashboard/index.html,
 // dashboard/app.css and dashboard/app.js read /output/data.js, which this program writes
@@ -87,6 +88,7 @@ writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEX
 
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
-    `token radar: top implied value $${board[0]!.implied_value_usd.toLocaleString('en-US')} (${board[0]!.name}), global peer multiple ${radar.global_multiple}\n` +
+    `token radar: fit log10(mcap) = ${radar.fit.intercept} + ${radar.fit.slope} x log10(TVL) on ${radar.fit.n_live} live protocols; terms kept: ${radar.fit.terms.join(', ') || 'none'}\n` +
+    `token radar: top expected value $${board[0]!.expected_value_usd.toLocaleString('en-US')} (${board[0]!.name}, implied $${board[0]!.implied_value_usd.toLocaleString('en-US')} x odds ${board[0]!.launch_odds})\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${dashboardFiles.length} files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );
