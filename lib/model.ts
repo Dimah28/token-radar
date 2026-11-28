@@ -1,4 +1,13 @@
-// Token Radar's model (radar-4): one sealed snapshot in, one ranked board out.
+// Token Radar's model (radar-5): one sealed snapshot in, one ranked board out.
+//
+// radar-5 changes NOTHING about the valuation: same TVL-only fit, same odds,
+// same ranking by implied value. What changes is presentation + honesty of the
+// evidence: the dashboard now leads with the proof (see dashboard/app.js), and
+// the model ships three extra diagnostics computed from the same data —
+// range-coverage fractions, an odds Brier score against the base rate, and a
+// board checksum — plus deeper farm steps (chain, gas, capital, hold days).
+// v5 model search (29 Nov, 8 candidates / 18 variants) found no honest
+// improvement over this fit, so the fit stays exactly as radar-4 fitted it.
 //
 // What changed vs radar-3, and why:
 //  - The board now ranks by IMPLIED value, strongest first. radar-3 ranked by
@@ -96,7 +105,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-4';
+export const MODEL_VERSION = 'radar-5';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -193,8 +202,32 @@ export interface RadarRow {
   farm_cost_usd: number;
   farm_verdict: 'FARM' | 'WATCH' | 'SKIP';
   value_per_gas_usd: number;
+  farm_capital_usd: number;
+  farm_hold_days: number;
+  farm_chain: string;
   farm_steps: string[];
   watchlist: boolean;
+}
+
+/** Honest diagnostics, computed from the same snapshot data as the fit — no new model. */
+export interface RadarDiagnostics {
+  /** Walk-forward median APE of a flat baseline (predict the train median for every test row). */
+  flat_wf_medape: number;
+  /** Walk-forward log R^2 of the same flat baseline (usually near zero or negative). */
+  flat_wf_log_r2: number;
+  /** Walk-forward residual quantiles that define the printed bands. */
+  range_q25: number;
+  range_q75: number;
+  range_q10: number;
+  range_q90: number;
+  /** Share of 5-fold out-of-fold residuals inside the walk-forward bands (a cross-check, not a tautology). */
+  range_coverage_p25_75: number;
+  range_coverage_p10_90: number;
+  range_coverage_n: number;
+  /** Brier score of the cohort launch odds vs the base-rate Brier, on dated protocols (outcome = token on record by as_of). */
+  brier_odds: number;
+  brier_base_rate: number;
+  brier_n: number;
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value. */
@@ -223,6 +256,9 @@ export interface RadarData {
   validation: { candidates: ValidationCandidate[]; conformal: { q10: number; q90: number; n: number } };
   odds: { window_years: number; floor_factor: number; shrink: number; global_q: number; cohorts: OddsCohort[] };
   accounting: { total: number; ranked: number; live_total: number; live_shown: number; excluded: ExclusionCount[] };
+  diagnostics: RadarDiagnostics;
+  /** FNV-1a checksum of slug+rank+implied over the board rows, so the dashboard can recompute it client-side. */
+  checksum: string;
   gas: { as_of: string; note: string; per_tx_usd: Record<string, number>; default_usd: number };
   rows: RadarRow[];
   live: LiveRow[];
@@ -518,6 +554,99 @@ export function conformalRange(live: SnapshotProtocol[], asOf: string, spec: Spe
   return { q10: round4(quantile(residuals, 0.1)), q90: round4(quantile(residuals, 0.9)), n: residuals.length };
 }
 
+/** Walk-forward test residuals (log10 predicted − log10 actual) for the selected spec. */
+export function walkForwardResiduals(live: SnapshotProtocol[], asOf: string, spec: Spec, model: ModelConstants = MODEL): number[] {
+  const { train, test } = walkForwardSplit(live);
+  const fitted = fitSpec(train, asOf, spec, model);
+  if (fitted === null || test.length === 0) return [];
+  return test.map((p) => Math.log10(predictSpec(p, asOf, fitted, spec)) - Math.log10(p.mcap_usd!));
+}
+
+/** Pooled 5-fold out-of-fold residuals for the selected spec. */
+export function outOfFoldResiduals(live: SnapshotProtocol[], asOf: string, spec: Spec, model: ModelConstants = MODEL): number[] {
+  const fs = folds(live);
+  const out: number[] = [];
+  for (let i = 0; i < 5; i++) {
+    const tr = fs.flatMap((f, j) => (j === i ? [] : f));
+    const fitted = fitSpec(tr, asOf, spec, model);
+    if (fitted === null) continue;
+    for (const p of fs[i]!) out.push(Math.log10(predictSpec(p, asOf, fitted, spec)) - Math.log10(p.mcap_usd!));
+  }
+  return out;
+}
+
+/** FNV-1a (32-bit) checksum, hex, over the board's slug+rank+implied. */
+export function boardChecksum(board: BoardRow[]): string {
+  let h = 0x811c9dc5;
+  const text = board.map((r) => `${r.rank}:${r.slug}:${r.implied_value_usd};`).join('');
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+/**
+ * The radar-5 diagnostics. Nothing here changes the fit, the odds or the
+ * ranking — each number is a check on the same data the fit already used:
+ * a flat baseline for the walk-forward error, range coverage measured on a
+ * DIFFERENT split (out-of-fold residuals inside walk-forward bands), and a
+ * Brier score for the launch odds against predicting the base rate for all.
+ */
+export function buildDiagnostics(snapshot: Snapshot, prep: PreparedModel, model: ModelConstants = MODEL): RadarDiagnostics {
+  const { live, selected } = prep;
+  const { train, test } = walkForwardSplit(live);
+  let flatWf = Number.NaN;
+  let flatLogR2 = 0;
+  if (train.length >= 10 && test.length >= 5) {
+    const medLog = median(train.map((p) => Math.log10(p.mcap_usd!)));
+    flatWf = median(test.map((p) => Math.abs(p.mcap_usd! - Math.pow(10, medLog)) / p.mcap_usd!));
+    const logs = test.map((p) => Math.log10(p.mcap_usd!));
+    const meanLog = logs.reduce((s, v) => s + v, 0) / logs.length;
+    let ssRes = 0;
+    let ssTot = 0;
+    for (const a of logs) {
+      ssRes += (a - medLog) ** 2;
+      ssTot += (a - meanLog) ** 2;
+    }
+    flatLogR2 = ssTot === 0 ? 0 : 1 - ssRes / ssTot;
+  }
+  const wfResid = walkForwardResiduals(live, snapshot.as_of, selected, model).sort((a, b) => a - b);
+  const oofResid = outOfFoldResiduals(live, snapshot.as_of, selected, model);
+  const q25 = wfResid.length ? round4(quantile(wfResid, 0.25)) : 0;
+  const q75 = wfResid.length ? round4(quantile(wfResid, 0.75)) : 0;
+  const q10 = wfResid.length ? round4(quantile(wfResid, 0.1)) : 0;
+  const q90 = wfResid.length ? round4(quantile(wfResid, 0.9)) : 0;
+  const cov = (lo: number, hi: number): number =>
+    oofResid.length === 0 ? 0 : round4(oofResid.filter((r) => r >= lo && r <= hi).length / oofResid.length);
+  const { oddsFor, globalQ } = launchOddsTable(snapshot, model);
+  let brierOdds = 0;
+  let brierBase = 0;
+  let brierN = 0;
+  for (const p of snapshot.protocols) {
+    if (p.listed_at === null) continue;
+    const outcome = isPreToken(p) ? 0 : 1;
+    const pred = oddsFor(p);
+    brierOdds += (pred - outcome) ** 2;
+    brierBase += (globalQ - outcome) ** 2;
+    brierN++;
+  }
+  return {
+    flat_wf_medape: Number.isFinite(flatWf) ? round4(flatWf) : 0,
+    flat_wf_log_r2: round4(flatLogR2),
+    range_q25: q25,
+    range_q75: q75,
+    range_q10: q10,
+    range_q90: q90,
+    range_coverage_p25_75: cov(q25, q75),
+    range_coverage_p10_90: cov(q10, q90),
+    range_coverage_n: oofResid.length,
+    brier_odds: brierN ? round4(brierOdds / brierN) : 0,
+    brier_base_rate: brierN ? round4(brierBase / brierN) : 0,
+    brier_n: brierN,
+  };
+}
+
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
 const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
 
@@ -726,11 +855,15 @@ export function farmCost(p: SnapshotProtocol, expectedValueUsd: number, model: M
 }
 
 /** How much capital one farm position needs, from the protocol's own TVL. */
-function capitalFor(p: SnapshotProtocol): number {
-  if (p.tvl_usd >= 5_000_000_000) return 250;
-  if (p.tvl_usd >= 1_000_000_000) return 150;
-  if (p.tvl_usd >= 100_000_000) return 100;
+export function capitalForTvl(tvlUsd: number): number {
+  if (tvlUsd >= 5_000_000_000) return 250;
+  if (tvlUsd >= 1_000_000_000) return 150;
+  if (tvlUsd >= 100_000_000) return 100;
   return 50;
+}
+
+function capitalFor(p: SnapshotProtocol): number {
+  return capitalForTvl(p.tvl_usd);
 }
 
 /** How long to hold, from the protocol's age: younger protocols get a longer qualifying window. */
@@ -807,12 +940,12 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, cost: FarmCos
   const gasText = gas >= 1 ? `$${gas}` : `$${gas.toFixed(2)}`;
   const steps: Array<{ text: string; cost: string; time: string }> = [
     {
-      text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline on paper.',
+      text: `Use a fresh wallet that holds only the funds you plan to farm on ${chain}, and keep its seed phrase offline on paper. One simple transaction on ${chain} costs about ${gasText} of gas under the planning assumptions.`,
       cost: `about ${gasText} of gas for the first transaction on ${chain}`,
       time: '5 minutes',
     },
     {
-      text: actionFor(p, capital, chain),
+      text: `${actionFor(p, capital, chain)} Capital: $${capital}. Hold at least ${hold} days.`,
       cost: `$${capital} of capital and about ${gasText} of gas`,
       time: '15 minutes to set up',
     },
@@ -822,7 +955,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, cost: FarmCos
       time: '10 minutes a week',
     },
     {
-      text: `Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote, and never let the wallet sit idle for a full month.`,
+      text: `Make one qualifying action each week on ${chain}, such as a deposit, a borrow, a swap or a vote, and never let the wallet sit idle for a full month. Each weekly action costs about ${gasText} of gas, so ${model.farm_weeks} weeks of weekly actions cost about $${round4(gas * model.farm_weeks)} of gas in total.`,
       cost: `about ${gasText} of gas a week`,
       time: '10 minutes a week',
     },
@@ -837,7 +970,7 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, cost: FarmCos
       time: '10 minutes',
     },
     {
-      text: `Write the wallet, the dates and every transaction hash in a farm log so you can repeat the position or unwind it without guessing. Total plan cost: about $${cost.gas_total_usd} of gas over ${model.farm_weeks} weeks (${model.farm_actions} actions on ${chain}) plus ${cost.time_hours} hours of your time.`,
+      text: `Write the wallet, the dates and every transaction hash in a farm log so you can repeat the position or unwind it without guessing. Budget: $${capital} of capital + about $${cost.gas_total_usd} of gas over ${model.farm_weeks} weeks (${model.farm_actions} actions on ${chain} at about ${gasText} each) + ${cost.time_hours} hours of your time.`,
       cost: 'nothing but the log',
       time: '5 minutes',
     },
@@ -988,6 +1121,9 @@ export function radarRow(row: BoardRow, watchlist: boolean): RadarRow {
     farm_cost_usd: row.farm.gas_total_usd,
     farm_verdict: row.farm.verdict,
     value_per_gas_usd: row.farm.value_per_gas_usd,
+    farm_capital_usd: capitalForTvl(row.tvl_usd),
+    farm_hold_days: holdDaysFor(row.age_days),
+    farm_chain: row.farm.chain,
     farm_steps: row.farm_steps,
     watchlist,
   };
@@ -1008,6 +1144,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     const reason = exclusionReason(p, family) ?? 'not rankable (no reason recorded)';
     excluded.set(reason, (excluded.get(reason) ?? 0) + 1);
   }
+  const diagnostics = buildDiagnostics(snapshot, prep, model);
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -1035,6 +1172,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
       excluded: [...excluded.entries()].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count),
     },
     gas: { as_of: GAS_AS_OF, note: 'Planning assumptions in USD per simple transaction, not live quotes. Replace any line and the farm costs re-derive.', per_tx_usd: GAS_PER_TX_USD, default_usd: GAS_DEFAULT_USD },
+    diagnostics,
+    checksum: boardChecksum(board),
     rows: board.map((r) => radarRow(r, snapshot.watchlist.includes(r.slug))),
     live: liveShown,
   };

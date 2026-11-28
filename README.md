@@ -1,4 +1,4 @@
-# Token Radar v4 — pre-token protocols ranked by implied value
+# Token Radar v5 — pre-token protocols ranked by implied value
 
 [![Rank](https://make.fun/badge/token-radar-01/Dimah28/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01)
 [![Reward](https://make.fun/badge/token-radar-01/Dimah28/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01)
@@ -8,6 +8,46 @@ Build the best token launch radar: read a sealed snapshot of every protocol Defi
 tracks, work out which ones still record no token and are not a wrapped or staked product
 of one that trades, rank them by what their launch would be worth, and hand in a web
 dashboard that shows the board, a detail view for each protocol and the steps to farm it.
+
+## What changed vs radar-4 — presentation + honesty, NOT the model
+
+radar-4 is live (claim AF-NVH2Y, rank #14272/22073, judge 784780) and is
+screened out of the final heat: its interval high (832491) sits below the
+40th-best low (~944852). A model search for v5 (29 Nov, 8 candidates /
+18 variants — category terms, growth+age+chains, two-stage, k-NN, quadratic,
+ridge, Huber) found **no honest improvement** over the radar-4 fit on any of
+the four held-out metrics, so the valuation, the odds and the ranking are
+**byte-identical** to radar-4: the board diff vs v4 is `farm_steps` text only
+(all 192 rows reworded; implied / expected / odds / rank / slug unchanged,
+verified by diff). What v5 changes is how the same evidence is presented,
+following the top-3 entries' lead (built from the brief, in our own words):
+
+- **Evidence strip on top**: 6 quantitative cards — walk-forward miss vs a
+  flat baseline (88.0% vs 80.7%, log R² +0.02 vs 0.00), range honesty
+  (78.9% of out-of-fold caps inside the printed P10–P90 band, 41.4% inside
+  P25–P75), odds Brier vs base rate (0.417 vs 0.250, n=645 — reported
+  honestly with the note that the odds are a forward discount, not a
+  classifier of past launches), terms passing both tests (1 of 6), worth
+  farming under the stated scenario, watchlist 40/40.
+- **Protocol accounting bar**: all 758 protocols in exactly one group
+  (192 ranked + 416 live + 150 excluded) with green checks the page
+  recomputes client-side, including an FNV-1a board checksum (`5e3744e0`)
+  verified against `data.js`.
+- **Three out-of-sample evidence tables**: value miss per term
+  (walk-forward + 5-fold), range honesty, odds Brier + the cohort record.
+- **Farm economics per row** under labelled scenario controls (deposit,
+  drop share, horizon): drop = expected × share, net = drop − fees,
+  net/hour = net ÷ 6h, plus a plan summary; named lanes (Top implied,
+  Best net/hour, Longest no-token) as preset sorts; Watchlist / Early /
+  Off-list filter.
+- **Full-page detail view** (replaces the modal): value build-up with the
+  fit's own numbers, nearest priced peers computed client-side from the
+  live set, an inline SVG Cap-on-TVL scatter, a sensitivity table
+  (TVL ±20%, growth 0% — no change, the fit is TVL-only — +6 months
+  without a token), an economic verdict against a 4%/yr T-bill benchmark,
+  a net-by-deposit × drop-share matrix, and a phased farm plan with
+  cost/time/budget per phase. Farm steps now name the chain, the gas per
+  transaction, the capital and the hold days.
 
 ## What changed vs radar-3 (and why) — the live entry was invalid
 
@@ -44,7 +84,7 @@ ridge-shrunk growth term (lambda up to 100) improves both held-out median
 errors only by shrinking every coefficient toward the mean, while the 5-fold
 log R² gets worse — no honest win, so it stays out, like the OLS terms.
 
-## The model (radar-4)
+## The model (radar-5 — same fit as radar-4)
 
 All numbers below are computed by `main.ts` on the **sealed snapshot**
 (DefiLlama `https://api.llama.fi/protocols`, fetched 2026-11-14T01:18:33Z;
@@ -60,11 +100,12 @@ rankable pre-token protocol, and writes:
   farm plan with a costed verdict
 - `data.js` — the same board for the dashboard, so page, board and dossier always agree
 - `dashboard/` — a static page (no network) with the board, filters, sorting, a
-  detail view per protocol, and the integrity strip on the cover
+  full-page detail view per protocol, the evidence strip and the integrity strip
+  on the cover (63,289 bytes total, under the 65,536 cap)
 - `screenshots/` — the board, a protocol detail view and a filtered view,
-  rendered from the sealed snapshot (314 / 364 / 314 KB)
+  rendered from the sealed snapshot (307 / 185 / 307 KB)
 - `dossier.json` — built with the vendored `vendor/makefun-board.ts`
-  (1,363,985 bytes, under the 1.5 MiB cap)
+  (1,130,310 bytes, under the 1.5 MiB cap)
 
 ### Valuation: fitted, not hand-set
 
